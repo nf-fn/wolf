@@ -1,32 +1,29 @@
 package game
 
 import (
-	"math/rand"
 	"testing"
 
 	"github.com/nobuyuki/werewolf-ai-cli/pkg/common"
 )
 
 func TestNewGame_RejectsZeroPlayers(t *testing.T) {
-	_, err := NewGame(0, map[common.Role]int{common.Villager: 0}, []int{}, "")
+	_, err := NewGame(0, map[common.Role]int{common.Villager: 0})
 	if err == nil {
 		t.Fatalf("expected error, got nil")
 	}
 }
 
 func TestNewGame_RejectsRoleCountMismatch(t *testing.T) {
-	_, err := NewGame(3, map[common.Role]int{common.Villager: 2}, []int{0, 1, 2}, "")
+	_, err := NewGame(3, map[common.Role]int{common.Villager: 2})
 	if err == nil {
 		t.Fatalf("expected error, got nil")
 	}
 }
 
-func TestNewGame_AllHuman_NoAIRequired(t *testing.T) {
+func TestNewGame_CreatesPlayers(t *testing.T) {
 	g, err := NewGame(
 		3,
 		map[common.Role]int{common.Villager: 2, common.Werewolf: 1},
-		[]int{0, 1, 2},
-		"",
 	)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -37,12 +34,6 @@ func TestNewGame_AllHuman_NoAIRequired(t *testing.T) {
 	for _, p := range g.Players {
 		if p.Status != common.Alive {
 			t.Fatalf("expected Alive, got %s", p.Status)
-		}
-		if p.IsAI {
-			t.Fatalf("expected human player (IsAI=false), got IsAI=true for player %d", p.ID)
-		}
-		if p.AI != nil {
-			t.Fatalf("expected nil AI for human player %d", p.ID)
 		}
 	}
 }
@@ -91,12 +82,12 @@ func TestCheckWinConditions_VillagersWinWhenNoWerewolvesAlive(t *testing.T) {
 	}
 }
 
-func TestProcessDayActions_ConsumesHumanVotes(t *testing.T) {
+func TestProcessDayActions_ConsumesVotes(t *testing.T) {
 	g := &Game{
 		Players: []Player{
-			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: 1},
-			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Alive, IsAI: false, VoteTargetID: 1},
-			{ID: 2, Name: "P2", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: -1},
+			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, VoteTargetID: 1},
+			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Alive, VoteTargetID: 1},
+			{ID: 2, Name: "P2", Role: common.Villager, Status: common.Alive, VoteTargetID: -1},
 		},
 		Phase: PhaseDay,
 		Day:   1,
@@ -120,9 +111,9 @@ func TestProcessDayActions_ConsumesHumanVotes(t *testing.T) {
 func TestProcessNightActions_DoctorProtectionPreventsDeath(t *testing.T) {
 	g := &Game{
 		Players: []Player{
-			{ID: 0, Name: "W", Role: common.Werewolf, Status: common.Alive, IsAI: false},
-			{ID: 1, Name: "D", Role: common.Doctor, Status: common.Alive, IsAI: false},
-			{ID: 2, Name: "V", Role: common.Villager, Status: common.Alive, IsAI: false},
+			{ID: 0, Name: "W", Role: common.Werewolf, Status: common.Alive},
+			{ID: 1, Name: "D", Role: common.Doctor, Status: common.Alive},
+			{ID: 2, Name: "V", Role: common.Villager, Status: common.Alive},
 		},
 		Phase:             PhaseNight,
 		Day:               1,
@@ -139,13 +130,12 @@ func TestProcessNightActions_DoctorProtectionPreventsDeath(t *testing.T) {
 func TestProcessNightActions_UnprotectedVictimDies(t *testing.T) {
 	g := &Game{
 		Players: []Player{
-			{ID: 0, Name: "W", Role: common.Werewolf, Status: common.Alive, IsAI: false},
-			{ID: 1, Name: "V", Role: common.Villager, Status: common.Alive, IsAI: false},
+			{ID: 0, Name: "W", Role: common.Werewolf, Status: common.Alive},
+			{ID: 1, Name: "V", Role: common.Villager, Status: common.Alive},
 		},
-		Phase:           PhaseNight,
-		Day:             1,
-		WerewolfVictims: []int{1},
-		// DoctorProtectedID default 0 (not protected); set explicitly to avoid accidental match
+		Phase:             PhaseNight,
+		Day:               1,
+		WerewolfVictims:   []int{1},
 		DoctorProtectedID: -1,
 	}
 
@@ -158,15 +148,15 @@ func TestProcessNightActions_UnprotectedVictimDies(t *testing.T) {
 func TestProcessNightActions_FillsSeerInvestigationResultIfMissing(t *testing.T) {
 	g := &Game{
 		Players: []Player{
-			{ID: 0, Name: "S", Role: common.Seer, Status: common.Alive, IsAI: false},
-			{ID: 1, Name: "W", Role: common.Werewolf, Status: common.Alive, IsAI: false},
-			{ID: 2, Name: "V", Role: common.Villager, Status: common.Alive, IsAI: false},
+			{ID: 0, Name: "S", Role: common.Seer, Status: common.Alive},
+			{ID: 1, Name: "W", Role: common.Werewolf, Status: common.Alive},
+			{ID: 2, Name: "V", Role: common.Villager, Status: common.Alive},
 		},
-		Phase:                 PhaseNight,
-		Day:                   1,
-		SeerInvestigatedID:     1,
-		SeerInvestigationResult: "", // missing
-		DoctorProtectedID:      -1,
+		Phase:                   PhaseNight,
+		Day:                     1,
+		SeerInvestigatedID:      1,
+		SeerInvestigationResult: "",
+		DoctorProtectedID:       -1,
 	}
 
 	g.ProcessNightActions()
@@ -178,9 +168,9 @@ func TestProcessNightActions_FillsSeerInvestigationResultIfMissing(t *testing.T)
 func TestProcessDayActions_NoVotesNoLynch(t *testing.T) {
 	g := &Game{
 		Players: []Player{
-			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: -1},
-			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Alive, IsAI: false, VoteTargetID: -1},
-			{ID: 2, Name: "P2", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: -1},
+			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, VoteTargetID: -1},
+			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Alive, VoteTargetID: -1},
+			{ID: 2, Name: "P2", Role: common.Villager, Status: common.Alive, VoteTargetID: -1},
 		},
 		Phase: PhaseDay,
 		Day:   1,
@@ -198,13 +188,12 @@ func TestProcessDayActions_NoVotesNoLynch(t *testing.T) {
 }
 
 func TestProcessDayActions_TieLynchPicksCandidate(t *testing.T) {
-	rand.Seed(1)
 	g := &Game{
 		Players: []Player{
-			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: 1},
-			{ID: 1, Name: "P1", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: 2},
-			{ID: 2, Name: "P2", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: 1},
-			{ID: 3, Name: "P3", Role: common.Werewolf, Status: common.Alive, IsAI: false, VoteTargetID: 2},
+			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, VoteTargetID: 1},
+			{ID: 1, Name: "P1", Role: common.Villager, Status: common.Alive, VoteTargetID: 2},
+			{ID: 2, Name: "P2", Role: common.Villager, Status: common.Alive, VoteTargetID: 1},
+			{ID: 3, Name: "P3", Role: common.Werewolf, Status: common.Alive, VoteTargetID: 2},
 		},
 		Phase: PhaseDay,
 		Day:   1,
@@ -222,14 +211,14 @@ func TestProcessDayActions_TieLynchPicksCandidate(t *testing.T) {
 func TestAdvancePhase_DayToNightResetsNightFields(t *testing.T) {
 	g := &Game{
 		Players: []Player{
-			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: -1},
-			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Alive, IsAI: false, VoteTargetID: -1},
+			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, VoteTargetID: -1},
+			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Alive, VoteTargetID: -1},
 		},
-		Phase:               PhaseDay,
-		Day:                 1,
-		WerewolfVictims:     []int{0},
-		DoctorProtectedID:   0,
-		SeerInvestigatedID:  1,
+		Phase:                   PhaseDay,
+		Day:                     1,
+		WerewolfVictims:         []int{0},
+		DoctorProtectedID:       0,
+		SeerInvestigatedID:      1,
 		SeerInvestigationResult: common.Werewolf,
 	}
 
@@ -251,11 +240,11 @@ func TestAdvancePhase_DayToNightResetsNightFields(t *testing.T) {
 	}
 }
 
-func TestAdvancePhase_NightToDayRunsWithoutAI(t *testing.T) {
+func TestAdvancePhase_NightToDayRuns(t *testing.T) {
 	g := &Game{
 		Players: []Player{
-			{ID: 0, Name: "W", Role: common.Werewolf, Status: common.Alive, IsAI: false},
-			{ID: 1, Name: "V", Role: common.Villager, Status: common.Alive, IsAI: false},
+			{ID: 0, Name: "W", Role: common.Werewolf, Status: common.Alive},
+			{ID: 1, Name: "V", Role: common.Villager, Status: common.Alive},
 		},
 		Phase:             PhaseNight,
 		Day:               1,
@@ -265,5 +254,23 @@ func TestAdvancePhase_NightToDayRunsWithoutAI(t *testing.T) {
 	g.AdvancePhase()
 	if g.Phase != PhaseDay {
 		t.Fatalf("expected PhaseDay, got %s", g.Phase)
+	}
+}
+
+func TestAlivePlayersInfo(t *testing.T) {
+	g := &Game{
+		Players: []Player{
+			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive},
+			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Dead},
+			{ID: 2, Name: "P2", Role: common.Seer, Status: common.Alive},
+		},
+	}
+
+	info := g.AlivePlayersInfo()
+	if len(info) != 2 {
+		t.Fatalf("expected 2 alive players, got %d", len(info))
+	}
+	if info[0].ID != 0 || info[1].ID != 2 {
+		t.Fatalf("expected IDs 0 and 2, got %d and %d", info[0].ID, info[1].ID)
 	}
 }

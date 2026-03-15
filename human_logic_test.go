@@ -40,8 +40,8 @@ func TestParseHumanInput_TargetID(t *testing.T) {
 func TestApplyHumanAction_VoteSetsVoteTargetID(t *testing.T) {
 	g := &game.Game{
 		Players: []game.Player{
-			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, IsAI: false, VoteTargetID: -1},
-			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Alive, IsAI: false, VoteTargetID: -1},
+			{ID: 0, Name: "P0", Role: common.Villager, Status: common.Alive, VoteTargetID: -1},
+			{ID: 1, Name: "P1", Role: common.Werewolf, Status: common.Alive, VoteTargetID: -1},
 		},
 		Phase: game.PhaseDay,
 		Day:   1,
@@ -59,16 +59,17 @@ func TestApplyHumanAction_VoteSetsVoteTargetID(t *testing.T) {
 func TestBuildNightHumanRequests_OptionsExcludeWerewolves(t *testing.T) {
 	g := &game.Game{
 		Players: []game.Player{
-			{ID: 0, Name: "W0", Role: common.Werewolf, Status: common.Alive, IsAI: false},
-			{ID: 1, Name: "V1", Role: common.Villager, Status: common.Alive, IsAI: false},
-			{ID: 2, Name: "W2", Role: common.Werewolf, Status: common.Alive, IsAI: false},
+			{ID: 0, Name: "W0", Role: common.Werewolf, Status: common.Alive},
+			{ID: 1, Name: "V1", Role: common.Villager, Status: common.Alive},
+			{ID: 2, Name: "W2", Role: common.Werewolf, Status: common.Alive},
 		},
 		Phase: game.PhaseNight,
 		Day:   1,
 	}
 
+	humanIDs := map[int]struct{}{0: {}, 1: {}, 2: {}}
 	rng := rand.New(rand.NewSource(1))
-	reqs := buildNightHumanRequests(g, rng)
+	reqs := buildNightHumanRequests(g, humanIDs, rng)
 	if len(reqs) == 0 {
 		t.Fatalf("expected requests")
 	}
@@ -88,15 +89,16 @@ func TestBuildNightHumanRequests_OptionsExcludeWerewolves(t *testing.T) {
 func TestBuildDayHumanRequests_IncludesDiscussAndVoteForEachHuman(t *testing.T) {
 	g := &game.Game{
 		Players: []game.Player{
-			{ID: 0, Name: "H0", Role: common.Villager, Status: common.Alive, IsAI: false},
-			{ID: 1, Name: "AI1", Role: common.Villager, Status: common.Alive, IsAI: true},
-			{ID: 2, Name: "H2", Role: common.Werewolf, Status: common.Alive, IsAI: false},
+			{ID: 0, Name: "H0", Role: common.Villager, Status: common.Alive},
+			{ID: 1, Name: "AI1", Role: common.Villager, Status: common.Alive},
+			{ID: 2, Name: "H2", Role: common.Werewolf, Status: common.Alive},
 		},
 		Phase: game.PhaseDay,
 		Day:   1,
 	}
 
-	reqs := buildDayHumanRequests(g)
+	humanIDs := map[int]struct{}{0: {}, 2: {}}
+	reqs := buildDayHumanRequests(g, humanIDs)
 	// two humans => 4 requests (discuss+vote each)
 	if len(reqs) != 4 {
 		t.Fatalf("expected 4 requests, got %d", len(reqs))

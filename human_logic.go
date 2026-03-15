@@ -91,7 +91,7 @@ func applyHumanAction(g *game.Game, msg MsgHumanActionComplete) {
 	}
 }
 
-func buildNightHumanRequests(g *game.Game, rng *rand.Rand) []MsgRequestHumanInput {
+func buildNightHumanRequests(g *game.Game, humanPlayerIDs map[int]struct{}, rng *rand.Rand) []MsgRequestHumanInput {
 	reqs := []MsgRequestHumanInput{}
 
 	aliveIDs := make([]int, 0, len(g.Players))
@@ -101,9 +101,11 @@ func buildNightHumanRequests(g *game.Game, rng *rand.Rand) []MsgRequestHumanInpu
 		}
 	}
 
-	// 人間プレイヤーのうち、夜アクションが必要な役職を列挙
 	for _, p := range g.Players {
-		if p.Status != common.Alive || p.IsAI {
+		if p.Status != common.Alive {
+			continue
+		}
+		if _, isHuman := humanPlayerIDs[p.ID]; !isHuman {
 			continue
 		}
 		switch p.Role {
@@ -143,8 +145,7 @@ func buildNightHumanRequests(g *game.Game, rng *rand.Rand) []MsgRequestHumanInpu
 	return reqs
 }
 
-func buildDayHumanRequests(g *game.Game) []MsgRequestHumanInput {
-	// 昼の人間「発言/投票」は任意（スキップ可）。順序は固定（ID昇順）。
+func buildDayHumanRequests(g *game.Game, humanPlayerIDs map[int]struct{}) []MsgRequestHumanInput {
 	reqs := []MsgRequestHumanInput{}
 
 	aliveIDs := make([]int, 0, len(g.Players))
@@ -155,7 +156,10 @@ func buildDayHumanRequests(g *game.Game) []MsgRequestHumanInput {
 	}
 
 	for _, p := range g.Players {
-		if p.Status != common.Alive || p.IsAI {
+		if p.Status != common.Alive {
+			continue
+		}
+		if _, isHuman := humanPlayerIDs[p.ID]; !isHuman {
 			continue
 		}
 		reqs = append(reqs, MsgRequestHumanInput{PlayerID: p.ID, ActionType: HumanActionDiscuss, Options: nil, LastProtectedID: -1})
