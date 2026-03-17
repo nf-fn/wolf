@@ -6,16 +6,16 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/nobuyuki/werewolf-ai-cli/ai"
 	"github.com/nobuyuki/werewolf-ai-cli/game"
-	"github.com/nobuyuki/werewolf-ai-cli/pkg/common" // Import common package
-	"github.com/nobuyuki/werewolf-ai-cli/ui"         // Import ui package
+	"github.com/nobuyuki/werewolf-ai-cli/pkg/common"
+	"github.com/nobuyuki/werewolf-ai-cli/ui"
 )
 
 // App state
@@ -67,9 +67,6 @@ type MsgRequestHumanInput struct {
 
 // Initial state
 func (m Model) Init() tea.Cmd {
-	// Seed global RNG (used for randomizing human night input order)
-	rand.Seed(time.Now().UnixNano())
-
 	// Initialize the first view, e.g., setup screen
 	ta := textarea.New()
 	ta.Placeholder = "Enter game settings..."
@@ -399,13 +396,17 @@ type GameScreen struct {
 
 	initError string // initialization error to show in UI (if any)
 
+	// AI/Human player tracking (orchestration layer)
+	aiPlayers      map[int]*ai.AIPlayer // playerID -> AIPlayer
+	humanPlayerIDs map[int]struct{}     // set of human player IDs
+
 	// 人間プレイヤーの入力処理用
-	humanPlayerActive         bool
-	humanPlayerInput          textinput.Model
-	humanPlayerCurrentAction  string // one of HumanAction*
-	humanPlayerID             int    // 現在入力中の人間プレイヤーのID
-	humanPlayerOptions        []string // 選択肢の表示用 (例: "0: Player1", "1: Player2")
-	humanPlayerLastProtectedID int    // 医者が人間プレイヤーの場合、前回の護衛対象
+	humanPlayerActive          bool
+	humanPlayerInput           textinput.Model
+	humanPlayerCurrentAction   string   // one of HumanAction*
+	humanPlayerID              int      // 現在入力中の人間プレイヤーのID
+	humanPlayerOptions         []string // 選択肢の表示用 (例: "0: Player1", "1: Player2")
+	humanPlayerLastProtectedID int      // 医者が人間プレイヤーの場合、前回の護衛対象
 
 	pendingHumanRequests []MsgRequestHumanInput // 夜に必要な人間入力のキュー
 	queuedNightDay       int                   // どの日のNight入力キューか（-1 で未作成）
@@ -414,61 +415,182 @@ type GameScreen struct {
 	queuedDay          int                   // どの日のDay入力キューか（-1 で未作成）
 }
 
-func NewGameScreen(numPlayers int, roles map[common.Role]int, humanPlayerIDs []int, width, height int) tea.Model { // Use common.Role and humanPlayerIDs
-	apiKey := os.Getenv("GEMINI_API_KEY")
-
-	// API key is required only when AI players exist.
-	aiPlayersExist := len(humanPlayerIDs) < numPlayers
-	if aiPlayersExist && apiKey == "" {
-		hpi := textinput.New()
-		hpi.PromptStyle = ui.InputStyle
-		hpi.TextStyle = ui.InputStyle
-
-		return GameScreen{
-			game:      nil,
-			width:     width,
-			height:    height,
-			initError: "AIプレイヤーを含める場合は GEMINI_API_KEY 環境変数を設定してください。",
-			humanPlayerInput:          hpi,
-			humanPlayerLastProtectedID: -1,
-			queuedNightDay:            -1,
-		}
-	}
-
-	g, err := game.NewGame(numPlayers, roles, humanPlayerIDs, apiKey) // Pass roles and humanPlayerIDs directly
-	if err != nil {
-		hpi := textinput.New()
-		hpi.PromptStyle = ui.InputStyle
-		hpi.TextStyle = ui.InputStyle
-
-		return GameScreen{
-			game:      nil,
-			width:     width,
-			height:    height,
-			initError: fmt.Sprintf("ゲームの初期化に失敗しました: %v", err),
-			humanPlayerInput:          hpi,
-			humanPlayerLastProtectedID: -1,
-			queuedNightDay:            -1,
-		}
-	}
-
+func NewGameScreen(numPlayers int, roles map[common.Role]int, humanPlayerIDs []int, width, height int) tea.Model {
 	hpi := textinput.New()
 	hpi.PromptStyle = ui.InputStyle
 	hpi.TextStyle = ui.InputStyle
 
+	makeErrorScreen := func(msg string) GameScreen {
+		return GameScreen{
+			game:                       nil,
+			width:                      width,
+			height:                     height,
+			initError:                  msg,
+			humanPlayerInput:           hpi,
+			humanPlayerLastProtectedID: -1,
+			queuedNightDay:             -1,
+			queuedDay:                  -1,
+		}
+	}
+
+	// Build human player ID set
+	humanSet := make(map[int]struct{})
+	for _, id := range humanPlayerIDs {
+		humanSet[id] = struct{}{}
+	}
+
+	// API key is required only when AI players exist.
+	aiPlayersExist := len(humanPlayerIDs) < numPlayers
+	if aiPlayersExist && os.Getenv("GEMINI_API_KEY") == "" {
+		return makeErrorScreen("AIプレイヤーを含める場合は GEMINI_API_KEY 環境変数を設定してください。")
+	}
+
+	g, err := game.NewGame(numPlayers, roles)
+	if err != nil {
+		return makeErrorScreen(fmt.Sprintf("ゲームの初期化に失敗しました: %v", err))
+	}
+
+	// Create AI players for non-human players
+	aiPlayers := make(map[int]*ai.AIPlayer)
+	for _, p := range g.Players {
+		if _, isHuman := humanSet[p.ID]; !isHuman {
+			ap, err := ai.NewAIPlayer(p.ID, p.Role, os.Getenv("GEMINI_API_KEY"))
+			if err != nil {
+				return makeErrorScreen(fmt.Sprintf("AIプレイヤーの作成に失敗しました: %v", err))
+			}
+			aiPlayers[p.ID] = ap
+		}
+	}
+
 	return GameScreen{
-		game:   g,
-		width:  width,
-		height: height,
-		humanPlayerInput: hpi,
-		humanPlayerLastProtectedID: -1, // 初期化
-		queuedNightDay: -1,
-		queuedDay:      -1,
+		game:                       g,
+		width:                      width,
+		height:                     height,
+		aiPlayers:                  aiPlayers,
+		humanPlayerIDs:             humanSet,
+		humanPlayerInput:           hpi,
+		humanPlayerLastProtectedID: -1,
+		queuedNightDay:             -1,
+		queuedDay:                  -1,
 	}
 }
 
 func (gs GameScreen) Init() tea.Cmd {
 	return nil
+}
+
+// runAINightActions collects AI decisions for night actions and sets them on game state.
+func (gs *GameScreen) runAINightActions() {
+	if gs.game == nil {
+		return
+	}
+	aliveInfo := gs.game.AlivePlayersInfo()
+
+	// Werewolf AI votes
+	werewolfVotes := make(map[int]int)
+	for id, ap := range gs.aiPlayers {
+		p := gs.game.Players[id]
+		if p.Status != common.Alive || p.Role != common.Werewolf {
+			continue
+		}
+		victimID, err := ap.DecideWerewolfAttack(aliveInfo)
+		if err != nil {
+			gs.game.AddGameLog(fmt.Sprintf("人狼AI %s の襲撃決定でエラー: %v", p.Name, err))
+			continue
+		}
+		if victimID != -1 {
+			werewolfVotes[victimID]++
+		}
+	}
+	// Resolve werewolf consensus (if no human werewolf already set victims)
+	if len(gs.game.WerewolfVictims) == 0 && len(werewolfVotes) > 0 {
+		maxVotes := -1
+		var candidates []int
+		for playerID, votes := range werewolfVotes {
+			if votes > maxVotes {
+				maxVotes = votes
+				candidates = []int{playerID}
+			} else if votes == maxVotes {
+				candidates = append(candidates, playerID)
+			}
+		}
+		if len(candidates) > 0 {
+			gs.game.WerewolfVictims = []int{candidates[rand.Intn(len(candidates))]}
+		}
+	}
+
+	// Doctor AI
+	for id, ap := range gs.aiPlayers {
+		p := gs.game.Players[id]
+		if p.Status != common.Alive || p.Role != common.Doctor {
+			continue
+		}
+		if gs.game.DoctorProtectedID != -1 {
+			break // already set by human
+		}
+		protectedID, err := ap.DecideDoctorProtection(aliveInfo, gs.game.LastDoctorProtectedID)
+		if err != nil {
+			gs.game.AddGameLog(fmt.Sprintf("医者AI %s の護衛決定でエラー: %v", p.Name, err))
+		} else if protectedID != -1 {
+			gs.game.DoctorProtectedID = protectedID
+			gs.game.LastDoctorProtectedID = protectedID
+		}
+	}
+
+	// Seer AI
+	for id, ap := range gs.aiPlayers {
+		p := gs.game.Players[id]
+		if p.Status != common.Alive || p.Role != common.Seer {
+			continue
+		}
+		if gs.game.SeerInvestigatedID != -1 {
+			break // already set by human
+		}
+		investigatedID, err := ap.DecideSeerInvestigation(aliveInfo)
+		if err != nil {
+			gs.game.AddGameLog(fmt.Sprintf("占い師AI %s の調査決定でエラー: %v", p.Name, err))
+		} else if investigatedID != -1 {
+			gs.game.SeerInvestigatedID = investigatedID
+		}
+	}
+}
+
+// runAIDayActions collects AI discussions and votes, sets them on game state.
+func (gs *GameScreen) runAIDayActions() {
+	if gs.game == nil {
+		return
+	}
+	aliveInfo := gs.game.AlivePlayersInfo()
+
+	// AI Discussions
+	for id, ap := range gs.aiPlayers {
+		p := gs.game.Players[id]
+		if p.Status != common.Alive {
+			continue
+		}
+		discussion, err := ap.GenerateDiscussion(gs.game.Day, aliveInfo)
+		if err != nil {
+			gs.game.AddGameLog(fmt.Sprintf("%s AIエラー（議論中）: %v", p.Name, err))
+		} else {
+			gs.game.AddGameLog(discussion)
+		}
+	}
+
+	// AI Votes
+	for id, ap := range gs.aiPlayers {
+		p := gs.game.Players[id]
+		if p.Status != common.Alive {
+			continue
+		}
+		targetID, err := ap.DecideVote(aliveInfo)
+		if err != nil {
+			gs.game.AddGameLog(fmt.Sprintf("%s AIエラー（投票中）: %v", p.Name, err))
+			continue
+		}
+		if targetID != -1 {
+			gs.game.Players[id].VoteTargetID = targetID
+		}
+	}
 }
 
 func (gs GameScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -506,7 +628,8 @@ func (gs GameScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				gs.pendingHumanRequests = gs.pendingHumanRequests[1:]
 				return gs, func() tea.Msg { return next }
 			}
-			// 入力が完了したら夜処理を実行してDayへ
+			// 人間入力完了 → AI夜行動 → フェーズ進行
+			gs.runAINightActions()
 			gs.game.AdvancePhase()
 			return gs, nil
 		}
@@ -517,7 +640,8 @@ func (gs GameScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				gs.pendingDayRequests = gs.pendingDayRequests[1:]
 				return gs, func() tea.Msg { return next }
 			}
-			// Dayの任意入力が完了したら、Day処理（討論/投票/処刑）へ進める
+			// 人間入力完了 → AI昼行動 → フェーズ進行
+			gs.runAIDayActions()
 			gs.game.AdvancePhase()
 			return gs, nil
 		}
@@ -572,7 +696,7 @@ func (gs GameScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Night フェーズでは、人間入力が必要なら先に入力を要求する
 			if gs.game.Phase == game.PhaseNight {
 				if gs.queuedNightDay != gs.game.Day {
-					gs.pendingHumanRequests = buildNightHumanRequests(gs.game, nil)
+					gs.pendingHumanRequests = buildNightHumanRequests(gs.game, gs.humanPlayerIDs, nil)
 					gs.queuedNightDay = gs.game.Day
 				}
 				if len(gs.pendingHumanRequests) > 0 {
@@ -585,7 +709,7 @@ func (gs GameScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Day フェーズでは、任意の「発言/投票」を先に（スキップ可）
 			if gs.game.Phase == game.PhaseDay {
 				if gs.queuedDay != gs.game.Day {
-					gs.pendingDayRequests = buildDayHumanRequests(gs.game)
+					gs.pendingDayRequests = buildDayHumanRequests(gs.game, gs.humanPlayerIDs)
 					gs.queuedDay = gs.game.Day
 				}
 				if len(gs.pendingDayRequests) > 0 {
@@ -595,12 +719,17 @@ func (gs GameScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 
-			// 進行
+			// 人間入力がない or 完了 → AI行動 → フェーズ進行
+			if gs.game.Phase == game.PhaseNight {
+				gs.runAINightActions()
+			} else if gs.game.Phase == game.PhaseDay {
+				gs.runAIDayActions()
+			}
 			gs.game.AdvancePhase()
 
 			// Night に入った直後は、必要なら人間入力を開始する
 			if gs.game.Phase == game.PhaseNight {
-				gs.pendingHumanRequests = buildNightHumanRequests(gs.game, nil)
+				gs.pendingHumanRequests = buildNightHumanRequests(gs.game, gs.humanPlayerIDs, nil)
 				gs.queuedNightDay = gs.game.Day
 				if len(gs.pendingHumanRequests) > 0 {
 					next := gs.pendingHumanRequests[0]

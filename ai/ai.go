@@ -1,15 +1,15 @@
 package ai
 
 import (
-	// context for exec.CommandContext, useful for timeouts later
+	"context"
+	"errors"
 	"fmt"
 	"math/rand"
-	"os"      // os.Getenv用
-	"os/exec" // シェルコマンド実行用
-	// パース用
-	"strings" // パース用
+	"os"
+	"os/exec"
+	"strings"
+	"time"
 
-	// rand.Seed用
 	"github.com/nobuyuki/werewolf-ai-cli/pkg/common"
 )
 
@@ -47,13 +47,29 @@ func NewAIPlayer(playerID int, role common.Role, apiKey string) (*AIPlayer, erro
 
 // runGeminiCLI はgemini-cliコマンドを実行し、その出力を返します。
 func runGeminiCLI(prompt string) (string, error) {
-	// TODO: Add context with timeout for robust shell command execution
-	cmd := exec.Command("gemini", "generate", "--model", "gemini-pro", "--prompt", prompt)
+	model := os.Getenv("GEMINI_MODEL")
+	if model == "" {
+		model = "gemini-pro"
+	}
+
+	timeout := 120 * time.Second
+	if t := os.Getenv("GEMINI_TIMEOUT"); t != "" {
+		if parsed, err := time.ParseDuration(t); err == nil {
+			timeout = parsed
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "gemini", "generate", "--model", model, "--prompt", prompt)
 	outputBytes, err := cmd.CombinedOutput()
 	output := strings.TrimSpace(string(outputBytes))
 
 	if err != nil {
-		// gemini-cli自体のエラーの場合
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("gemini-cli がタイムアウトしました（%d秒）", int(timeout.Seconds()))
+		}
 		exitErr, ok := err.(*exec.ExitError)
 		if ok {
 			return "", fmt.Errorf("gemini-cli コマンドがエラー終了しました。終了コード: %d, エラー出力: %s", exitErr.ExitCode(), output)
@@ -61,9 +77,6 @@ func runGeminiCLI(prompt string) (string, error) {
 		return "", fmt.Errorf("gemini-cli コマンドの実行に失敗しました: %w, 出力: %s", err, output)
 	}
 
-	// ここではgemini-cliが常にプロンプトの結果のみを返すことを期待
-	// もしgemini-cliがTARGET_ID:2のような形式で出力しない場合、
-	// そのような出力自体をエラーとみなすことも可能
 	return output, nil
 }
 
